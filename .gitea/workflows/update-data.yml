@@ -1,0 +1,70 @@
+# 매주 data.go.kr 에서 공휴일을 다시 받아, 바뀐 게 있으면 패치 버전을 올린 PR 을 연다 (임시공휴일 반영용).
+# PR 을 머지하면 tag.yml 이 태그를 만들고, 미러된 GitHub 의 release.yml 이 crates.io 에 배포한다.
+# data.go.kr 이 해외 IP 를 자주 막아서, GitHub 가 아니라 국내에 있는 Gitea 러너에서 돌린다.
+name: Update holiday data
+
+on:
+  schedule:
+    - cron: "0 18 * * 0" # 매주 월요일 03:00 KST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Regenerate src/data.rs
+        env:
+          DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
+        run: cargo run -p gen
+      - name: Bump patch version and changelog if data changed
+        id: bump
+        run: |
+          if git diff --quiet src/data.rs; then
+            echo "데이터 변경 없음"
+            exit 0
+          fi
+          old=$(cargo pkgid -p holiday-kr | sed 's/.*[#@]//')
+          IFS=. read -r major minor patch <<< "$old"
+          new="$major.$minor.$((patch + 1))"
+          sed -i "0,/^version = \"$old\"/s//version = \"$new\"/" Cargo.toml
+          # 첫 번째 "## [" 섹션 앞에 새 항목 삽입
+          awk -v v="$new" -v d="$(TZ=Asia/Seoul date +%F)" \
+            '!done && /^## \[/ { print "## [" v "] - " d "\n\n- 공휴일 데이터 갱신 (data.go.kr 특일 정보)\n"; done=1 } { print }' \
+            CHANGELOG.md > CHANGELOG.tmp && mv CHANGELOG.tmp CHANGELOG.md
+          echo "version=$new" >> "$GITHUB_OUTPUT"
+      # GITHUB_TOKEN 으로 만든 PR 은 CI 워크플로를 트리거하지 않으므로 여기서 검증한다
+      - run: cargo test --workspace
+      - name: 갱신 PR 열기 (이미 열려 있으면 브랜치만 갱신)
+        if: steps.bump.outputs.version != ''
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.bump.outputs.version }}
+          BRANCH: chore/update-holiday-data
+        run: |
+          set -euo pipefail
+          title="chore: 공휴일 데이터 갱신 (v$VERSION)"
+          body="data.go.kr 특일 정보에서 자동 생성한 \`src/data.rs\` 변경과 패치 버전 업입니다.
+          \`src/data.rs\` diff 를 확인하고 머지하면 v$VERSION 이 crates.io 에 배포됩니다."
+          git config user.name "gitea-actions"
+          git config user.email "gitea-actions@users.noreply.invalid"
+          git switch -C "$BRANCH"
+          git add src/data.rs Cargo.toml Cargo.lock CHANGELOG.md
+          git commit -m "$title"
+          git push --force origin "$BRANCH"
+          pulls="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls"
+          open=$(curl -sS --fail-with-body -H "Authorization: token $TOKEN" "$pulls?state=open&limit=50" |
+            jq --arg b "$BRANCH" '[.[] | select(.head.ref == $b)] | length')
+          if [ "$open" -gt 0 ]; then
+            echo "열린 PR 이 이미 있음"
+            exit 0
+          fi
+          jq -n --arg t "$title" --arg b "$body" --arg h "$BRANCH" '{title: $t, body: $b, head: $h, base: "main"}' |
+            curl -sS --fail-with-body -X POST -H "Authorization: token $TOKEN" \
+              -H 'Content-Type: application/json' -d @- "$pulls" | jq -r .html_url

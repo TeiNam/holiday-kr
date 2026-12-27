@@ -1,0 +1,25 @@
+# PR 검사. Gitea 가 원본이고 GitHub 는 푸시 미러다(Gitea 는 .gitea/workflows 만, GitHub 는 .github/workflows 만 읽는다).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      # 최소 지원 버전(rust-version) 확인
+      - uses: dtolnay/rust-toolchain@1.85
+      - run: cargo test -p holiday-kr --locked

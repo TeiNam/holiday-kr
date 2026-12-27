@@ -1,0 +1,41 @@
+# main 의 Cargo.toml 버전에 해당하는 태그가 없으면 만든다. 푸시 미러가 태그를 GitHub 로 보내면
+# .github/workflows/release.yml 이 crates.io 에 배포하고 GitHub Release 를 만든다.
+# 태그는 반드시 여기서 만든다 — GitHub 에만 있는 태그는 다음 미러 때 지워진다.
+name: Tag release
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: 버전 태그와 Gitea 릴리스 만들기
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          [ -n "$version" ] || { echo "::error::Cargo.toml 에서 버전을 읽지 못했습니다"; exit 1; }
+          tag="v$version"
+          if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            echo "$tag 태그가 이미 있음"
+            exit 0
+          fi
+          git tag "$tag" "$GITHUB_SHA"
+          git push origin "$tag"
+          # 릴리스 본문은 CHANGELOG 의 해당 버전 항목
+          awk -v h="## [$version]" 'index($0, h) == 1 { on = 1; next } /^## \[/ { on = 0 } on' CHANGELOG.md |
+            jq -Rs --arg tag "$tag" '{tag_name: $tag, name: $tag, body: .}' |
+            curl -sS --fail-with-body -o /dev/null -X POST -H "Authorization: token $TOKEN" \
+              -H 'Content-Type: application/json' -d @- "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases"

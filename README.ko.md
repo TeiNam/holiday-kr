@@ -125,7 +125,7 @@ assert!(is_day_off(1999, 12, 25).is_err());
 
 ## 데이터 갱신
 
-임시공휴일은 갑자기 발표될 때가 많다. [매주 도는 작업](.github/workflows/update-data.yml)이 공식 데이터를 받아 바뀐 내용이 있으면 PR 을 열고, 이 PR 을 머지하면 새 패치 버전이 배포된다.
+임시공휴일은 갑자기 발표될 때가 많다. [매주 도는 작업](.gitea/workflows/update-data.yml)이 공식 데이터를 받아 바뀐 내용이 있으면 PR 을 열고, 이 PR 을 머지하면 새 패치 버전이 배포된다.
 
 이미 빌드한 프로그램에는 빌드할 때의 데이터가 그대로 남는다. 새 공휴일을 반영하려면 업데이트한 뒤 다시 빌드한다.
 
@@ -135,7 +135,7 @@ cargo update -p holiday-kr
 
 ## 기여
 
-이슈와 PR 을 환영한다. 보내기 전에 `cargo test --workspace` 를 실행한다. `src/data.rs` 는 직접 고치지 않는다. `cargo run -p gen` 으로 생성하는 파일이며, 이때 `DATA_GO_KR_SERVICE_KEY` 에 data.go.kr 키가 필요하다.
+이슈와 PR 을 환영한다. 이 GitHub 레포는 미러라서, 받아들인 PR 은 여기서 머지하지 않고 원본 레포에 반영한다. 보내기 전에 `cargo test --workspace` 를 실행한다. `src/data.rs` 는 직접 고치지 않는다. `cargo run -p gen` 으로 생성하는 파일이며, 이때 `DATA_GO_KR_SERVICE_KEY` 에 data.go.kr 키가 필요하다.
 
 ## 라이선스
 
