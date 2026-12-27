@@ -1,6 +1,6 @@
 [package]
 name = "holiday-kr"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 description = "South Korean public holidays (including substitute and temporary holidays), embedded from KASI data. No API key, network, or dependencies."
