@@ -17,9 +17,8 @@ const MAX_YEARS_AHEAD: u16 = 5;
 const NUM_OF_ROWS: &str = "100";
 /// data.go.kr 가 가끔 응답 없이 연결을 붙잡고 있어서, 요청마다 상한을 둔다
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-/// 일시적 무응답·오류 대비 연도별 최대 시도 횟수
-const MAX_ATTEMPTS: u32 = 3;
-const RETRY_DELAY: Duration = Duration::from_secs(2);
+/// 연도별 재시도 전 대기 시간. API 가 1분 넘게 무응답일 때가 있어 간격을 넉넉히 둔다
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(30), Duration::from_secs(60)];
 
 /// 공공 API 명칭 → 저장용 명칭. 부분 치환이라 "대체공휴일(노동절)" 도 함께 바뀐다.
 /// 1월 1일은 연도에 따라 "신정"/"1월1일" 로 섞여 와서 "1월1일" 로 통일한다.
@@ -119,14 +118,22 @@ fn fetch_year(agent: &ureq::Agent, key: &str, year: u16) -> Result<Vec<Row>, Str
     parse_body(&body).map_err(|e| format!("{year}년: {e}"))
 }
 
-/// 마지막 시도 전까지는 실패를 로그만 남기고 다시 시도한다.
-fn with_retry<T>(mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
-    for attempt in 1..MAX_ATTEMPTS {
+/// 마지막 시도 전까지는 실패를 로그만 남기고, `delays` 만큼 차례로 기다렸다가 다시 시도한다.
+fn with_retry<T>(
+    delays: &[Duration],
+    mut f: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    for (i, delay) in delays.iter().enumerate() {
         match f() {
             Ok(v) => return Ok(v),
-            Err(e) => eprintln!("{e} — 재시도 ({attempt}/{})", MAX_ATTEMPTS - 1),
+            Err(e) => eprintln!(
+                "{e} — {}초 뒤 재시도 ({}/{})",
+                delay.as_secs(),
+                i + 1,
+                delays.len()
+            ),
         }
-        std::thread::sleep(RETRY_DELAY);
+        std::thread::sleep(*delay);
     }
     f()
 }
@@ -158,7 +165,7 @@ fn fetch_all(key: &str) -> Result<Vec<Row>, String> {
         .into();
     let mut rows = Vec::new();
     for year in START_YEAR..=this_year + MAX_YEARS_AHEAD {
-        let year_rows = with_retry(|| fetch_year(&agent, key, year))?;
+        let year_rows = with_retry(&RETRY_DELAYS, || fetch_year(&agent, key, year))?;
         eprintln!("{year}: {}건", year_rows.len());
         if year_rows.is_empty() {
             if year <= this_year {
@@ -216,8 +223,9 @@ mod tests {
 
     #[test]
     fn retries_until_success_and_gives_up_after_max_attempts() {
+        let no_wait = [Duration::ZERO; 2];
         let mut calls = 0;
-        let ok = with_retry(|| {
+        let ok = with_retry(&no_wait, || {
             calls += 1;
             if calls < 2 {
                 Err("일시 오류".to_string())
@@ -228,11 +236,11 @@ mod tests {
         assert_eq!(ok, Ok(2));
 
         let mut fails = 0;
-        let err: Result<(), String> = with_retry(|| {
+        let err: Result<(), String> = with_retry(&no_wait, || {
             fails += 1;
             Err(format!("실패 {fails}"))
         });
-        assert_eq!(err, Err(format!("실패 {MAX_ATTEMPTS}")));
+        assert_eq!(err, Err("실패 3".to_string()));
     }
 
     #[test]
